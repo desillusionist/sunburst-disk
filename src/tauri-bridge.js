@@ -114,6 +114,7 @@ if (tauri?.core?.invoke) {
 
     onFolderWatchChange: callback => on('folder-watch-change', callback),
     onFolderWatchStatus: callback => on('folder-watch-status', callback),
+    onVolumesChanged: callback => on('volumes-changed', callback),
     onQuickLookKey: callback => on('quick-look-key', callback),
     onAskSiriStart: callback => on('ask-siri-start', callback),
     onAskSiriResult: callback => on('ask-siri-result', callback),

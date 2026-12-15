@@ -156,6 +156,7 @@ function buildElectronAPI() {
     onUpdateProgress: vi.fn(noopUnsub),
     onFolderWatchChange: vi.fn(noopUnsub),
     onFolderWatchStatus: vi.fn(noopUnsub),
+    onVolumesChanged: vi.fn(noopUnsub),
     onQuickLookKey: vi.fn(noopUnsub),
     onAskSiriStart: vi.fn(noopUnsub),
     onAskSiriResult: vi.fn(noopUnsub),
@@ -1091,5 +1092,70 @@ describe('themes', () => {
     await openLocalScan(user);
     expect(document.querySelector('.mac-window').className).not.toContain('theme-');
     expect(globalThis.__sunburstProps.accent).toBeNull();
+  });
+});
+
+describe('mounted volumes', () => {
+  const USB_DRIVE = {
+    filesystem: '/dev/disk4s1', name: 'USB Drive', mount: '/Volumes/USB Drive',
+    scanPath: '/Volumes/USB Drive', total: 500, free: 300, used: 200,
+    usePercent: '40%', isStartup: false, isCustomFolder: false
+  };
+
+  it('re-reads the drive list when the backend reports a mounted or ejected volume', async () => {
+    let volumesListener;
+    window.electronAPI.onVolumesChanged = vi.fn(callback => {
+      volumesListener = callback;
+      return () => {};
+    });
+    window.electronAPI.getDrives = vi.fn(async () => ({ drives: [LOCAL_DRIVE], userHome: '/Users/x' }));
+
+    render(<App />);
+    expect(await screen.findByText('Macintosh HD')).toBeTruthy();
+    expect(screen.queryByText('USB Drive')).toBeNull();
+
+    // Finder mounts a drive: the backend watcher emits, the home list refetches.
+    window.electronAPI.getDrives.mockResolvedValue({ drives: [LOCAL_DRIVE, USB_DRIVE], userHome: '/Users/x' });
+    await waitFor(() => expect(volumesListener).toBeTypeOf('function'));
+    act(() => volumesListener({ mounts: ['/Volumes/USB Drive'] }));
+
+    expect(await screen.findByText('USB Drive')).toBeTruthy();
+    expect(window.electronAPI.getDrives).toHaveBeenCalledTimes(2);
+
+    // Finder ejects it: the row disappears without a relaunch.
+    window.electronAPI.getDrives.mockResolvedValue({ drives: [LOCAL_DRIVE], userHome: '/Users/x' });
+    act(() => volumesListener({ mounts: [] }));
+    await waitFor(() => expect(screen.queryByText('USB Drive')).toBeNull());
+    expect(window.electronAPI.getDrives).toHaveBeenCalledTimes(3);
+  });
+
+  it('refreshes the drive list on window focus', async () => {
+    window.electronAPI.getDrives = vi.fn(async () => ({ drives: [LOCAL_DRIVE], userHome: '/Users/x' }));
+
+    render(<App />);
+    expect(await screen.findByText('Macintosh HD')).toBeTruthy();
+
+    window.electronAPI.getDrives.mockResolvedValue({ drives: [LOCAL_DRIVE, USB_DRIVE], userHome: '/Users/x' });
+    act(() => { window.dispatchEvent(new Event('focus')); });
+
+    expect(await screen.findByText('USB Drive')).toBeTruthy();
+  });
+
+  it('re-reads the drive list when returning to the home screen', async () => {
+    window.electronAPI.getDrives = vi.fn(async () => ({ drives: [LOCAL_DRIVE], userHome: '/Users/x' }));
+    window.electronAPI.scanDirectory = vi.fn(async () => ({ tree: makeLocalTree() }));
+
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole('button', { name: 'Scan' }));
+    await screen.findByText('Charlie');
+    expect(window.electronAPI.getDrives).toHaveBeenCalledTimes(1);
+
+    // A drive appeared while the scan view was open: coming back to Home must
+    // show it without a relaunch.
+    window.electronAPI.getDrives.mockResolvedValue({ drives: [LOCAL_DRIVE, USB_DRIVE], userHome: '/Users/x' });
+    await user.click(screen.getByTitle('Disks and Folders'));
+    expect(await screen.findByText('USB Drive')).toBeTruthy();
+    expect(window.electronAPI.getDrives).toHaveBeenCalledTimes(2);
   });
 });

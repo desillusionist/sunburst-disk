@@ -968,6 +968,10 @@ const ONBOARDING_STORAGE_KEY = 'sunburst-disk.onboarding-version';
 // newest first. Add a new entry for each version — the running version's entry
 // is shown on the "What's new" page after an update.
 const RELEASE_HIGHLIGHTS = {
+  '0.4.9': [
+    'The Home screen now follows your mounted drives. Mount or eject a volume in Finder while Sunburst Disk is open and the drive row appears or disappears within a moment — no relaunch needed. It also refreshes when the window comes back to the front and when you return to Home after a scan.',
+    'A drive ejected while it was the selected one is no longer kept as the selection.'
+  ],
   '0.4.8': [
     'Two new themes, adapted from the cassette-futurism look of 1970s–80s hardware. Amber CRT is an amber phosphor terminal — warm black screen, glowing amber text, faint scanlines and a soft vignette. LCD Green is a handheld LCD panel — a yellow-green readout on dark olive with a fine pixel grid.',
     'Both are monochrome skins: the sunburst, the file-list dots and the Dock progress bar take the theme’s single accent colour, and the Theme menu now lists all four skins with a colour swatch. Your choice is remembered between launches; Classic and Matrix are unchanged.'
@@ -1068,6 +1072,10 @@ export default function App() {
   const [currentDrive, setCurrentDrive]     = useState(null);
   const [scannedTree, setScannedTree]       = useState(null);
   const [scanCache, setScanCache]           = useState({});
+  // Set to the latest `fetchDrives` so listeners registered before its
+  // declaration (the main-process event effect, window focus) can call it
+  // without a stale closure.
+  const drivesRefreshRef = useRef(null);
   const [driveMenuKey, setDriveMenuKey]     = useState(null);
   const [navStack, setNavStack]             = useState([]);
   const [historyBack, setHistoryBack]       = useState([]);
@@ -1488,7 +1496,21 @@ export default function App() {
     stack: navStack.map(n => n.path)
   });
 
-  useEffect(() => { fetchDrives(); }, []);
+  // Refresh the drive list whenever the Home screen is (re)entered, including
+  // the first mount, so a volume mounted or ejected while a scan was on screen
+  // is picked up on the way back.
+  useEffect(() => {
+    if (viewState === 'drives') void drivesRefreshRef.current?.();
+  }, [viewState]);
+
+  // Mounts and ejects in Finder can complete before the backend watcher starts
+  // (or without an event, for some network shares). Re-reading on window focus
+  // is a cheap safety net; the list is only replaced by the fresh `df` rows.
+  useEffect(() => {
+    const refresh = () => { void drivesRefreshRef.current?.(); };
+    window.addEventListener('focus', refresh);
+    return () => window.removeEventListener('focus', refresh);
+  }, []);
 
   useEffect(() => {
     if (!window.electronAPI?.inspectItems || !previewSource?.children?.length) return undefined;
@@ -1887,11 +1909,15 @@ export default function App() {
         window.setTimeout(() => setUpdateActivity(current => (current === payload ? null : current)), 9000);
       }
     });
+    const removeVolumesChanged = window.electronAPI.onVolumesChanged?.(() => {
+      void drivesRefreshRef.current?.();
+    });
     return () => {
       removeAskSiriStart?.();
       removeAskSiriResult?.();
       removeQuickLookKey?.();
       removeUpdateProgress?.();
+      removeVolumesChanged?.();
     };
   }, [collectItem]);
   // The main process reports filesystem-walk completion before the renderer has
@@ -1963,11 +1989,20 @@ export default function App() {
             const savedFolders = current.filter(item => item.isCustomFolder && !nativeKeys.has(getDriveKey(item)));
             return [...data.drives, ...savedFolders];
           });
+          // A drive that vanished (ejected in Finder) must not stay selected.
+          // Custom folders and the synthetic cloud drive are not in `df`.
+          setCurrentDrive(current => current && !current.isCustomFolder && !current.isCloudDrive
+            && !data.drives.some(item => getDriveKey(item) === getDriveKey(current))
+            ? null
+            : current);
         }
       }
     } catch (e) { console.error('Drive fetch error:', e); }
     finally { setDrivesLoading(false); }
   };
+  // Listeners registered above (volumes-changed, window focus, returning home)
+  // call through this ref so they always run the current closure.
+  drivesRefreshRef.current = fetchDrives;
 
   const handleCapacityCaptureStart = useCallback(() => {
     const drive = currentDrive || drives.find(item => item.isStartup) || drives[0];

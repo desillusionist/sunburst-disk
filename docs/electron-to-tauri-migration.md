@@ -837,6 +837,23 @@ Everything that remains is optional:
     “a password is required”. Unlocking now drops any cached ticket (`sudo -k`),
     authenticates with a plain `sudo -S -v` (which does update the cache) and
     proves the ticket with `sudo -n -v` before reporting success.
+- **r51** — Live drive list (mounts and ejects while running).
+  - `volumes.rs` watches `/Volumes` with `notify` (FSEvents, non-recursive) and
+    emits `volumes-changed` with the sorted list of mount points. A mount point
+    is recognised by its `st_dev` differing from `/Volumes`'s — a leftover empty
+    mount-point directory on the root filesystem is not a mount. A 2 s poll in
+    the same worker is a safety net for network shares that produce no directory
+    event; the event is emitted only when the list actually changed, so the poll
+    is silent in the steady state. FSEvents bursts are coalesced with a 450 ms
+    debounce before the list is re-read.
+  - `lib.rs` manages `volumes::VolumeWatch` and starts it in `.setup`.
+  - The renderer (`App.jsx`) refreshes the drive list on three triggers: the
+    `volumes-changed` event, window `focus`, and entering the home view
+    (`viewState === 'drives'`). All three call through `drivesRefreshRef` so the
+    listener effect registered earlier does not capture a stale `fetchDrives`.
+  - `fetchDrives` now clears `currentDrive` when a non-custom, non-cloud drive
+    in the list no longer exists; custom folders and the synthetic cloud drive
+    are never in `df` and are left alone.
 - **r50** — Two more themes: Amber CRT and LCD Green.
   - The single `matrixTheme` boolean became a theme id in a `THEMES` registry
     (`classic`, `matrix`, `amber`, `lcd`). The window class is `theme-<id>`, the

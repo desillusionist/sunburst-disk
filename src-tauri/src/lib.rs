@@ -22,10 +22,12 @@ mod scan;
 mod smart_clean;
 mod terminal;
 mod types;
+mod volumes;
 mod watcher;
 
 use commands::ScanJobs;
 use tauri::menu::{Menu, MenuItem, MenuItemKind};
+use tauri::Manager;
 use terminal::TerminalState;
 use watcher::FolderWatch;
 
@@ -40,6 +42,13 @@ pub fn run() {
         .manage(ScanJobs::default())
         .manage(FolderWatch::default())
         .manage(TerminalState::default())
+        .manage(volumes::VolumeWatch::default())
+        .setup(|app| {
+            // The Home screen's drive list is a snapshot of `df`; this watcher
+            // reports mounts and ejects made while the app is already running.
+            volumes::start(app.handle(), &app.state::<volumes::VolumeWatch>());
+            Ok(())
+        })
         .menu(|app_handle| {
             // Start from Tauri's default macOS menu (About/Edit/Window/Help) and add
             // "Check for Updates…" directly under "About Sunburst Disk".
